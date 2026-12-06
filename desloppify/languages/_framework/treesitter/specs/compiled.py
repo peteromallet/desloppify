@@ -10,7 +10,7 @@ from ..imports.resolvers_backend import (
     resolve_kotlin_import,
     resolve_rust_import,
 )
-from ..imports.resolvers_scripts import resolve_php_import
+from ..imports.resolvers_scripts import php_implicit_imports, resolve_php_import
 from ..types import TreeSitterLangSpec
 from .compiled_native import C_SPEC, CPP_SPEC, SCALA_SPEC
 
@@ -198,6 +198,7 @@ PHP_SPEC = TreeSitterLangSpec(
             (name) @path) @import
     """,
     resolve_import=resolve_php_import,
+    implicit_imports=php_implicit_imports,
     class_query="""
         (class_declaration
             name: (name) @name

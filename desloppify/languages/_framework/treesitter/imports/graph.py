@@ -31,7 +31,10 @@ def ts_build_dep_graph(
     query = _make_query(language, spec.import_query)
 
     scan_path = str(path.resolve())
-    file_set = set(file_list)
+    # File finders may return paths relative to the working directory while
+    # resolvers return absolute paths; key the lookup on the absolute form and
+    # map edges back to the caller's spelling of each file.
+    key_by_abs = {os.path.abspath(f): f for f in file_list}
     graph: dict[str, dict[str, Any]] = {}
 
     # Initialize all files in the graph.
@@ -80,12 +83,21 @@ def ts_build_dep_graph(
                 resolved = os.path.normpath(os.path.join(scan_path, resolved))
 
             # Only track edges within the scanned file set.
-            if resolved not in file_set:
+            target = key_by_abs.get(os.path.abspath(resolved))
+            if target is None:
                 continue
 
-            graph[filepath]["imports"].add(resolved)
-            if resolved in graph:
-                graph[resolved]["importers"].add(filepath)
+            graph[filepath]["imports"].add(target)
+            graph[target]["importers"].add(filepath)
+
+        implicit_imports = getattr(spec, "implicit_imports", None)
+        if implicit_imports is not None:
+            for resolved in implicit_imports(filepath, tree, scan_path):
+                target = key_by_abs.get(os.path.abspath(resolved))
+                if target is None or target == filepath:
+                    continue
+                graph[filepath]["imports"].add(target)
+                graph[target]["importers"].add(filepath)
 
     # Finalize: add counts.
     for data in graph.values():

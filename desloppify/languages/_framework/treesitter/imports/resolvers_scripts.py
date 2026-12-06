@@ -25,6 +25,7 @@ def resolve_ruby_import(import_text: str, source_file: str, scan_path: str) -> s
 
 
 _PHP_FILE_CACHE: dict[tuple[str, str], str | None] = {}
+_PHP_SIBLING_CACHE: dict[str, dict[str, str]] = {}
 
 
 def reset_script_import_caches(scan_path: str | None = None) -> None:
@@ -32,6 +33,7 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     if scan_path is None:
         _PHP_FILE_CACHE.clear()
         _PHP_COMPOSER_CACHE.clear()
+        _PHP_SIBLING_CACHE.clear()
         return
 
     normalized_scan_path = os.path.normpath(scan_path)
@@ -42,6 +44,66 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     for key in stale_file_keys:
         _PHP_FILE_CACHE.pop(key, None)
     _PHP_COMPOSER_CACHE.pop(normalized_scan_path, None)
+    for directory in [d for d in _PHP_SIBLING_CACHE if d.startswith(normalized_scan_path)]:
+        _PHP_SIBLING_CACHE.pop(directory, None)
+
+
+def _php_siblings(directory: str) -> dict[str, str]:
+    """Map class name -> absolute path for the ``*.php`` files in *directory*."""
+    cached = _PHP_SIBLING_CACHE.get(directory)
+    if cached is not None:
+        return cached
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        entries = []
+    siblings = {
+        entry[:-4]: os.path.join(directory, entry)
+        for entry in entries
+        if entry.endswith(".php") and entry[:1].isupper()
+    }
+    _PHP_SIBLING_CACHE[directory] = siblings
+    return siblings
+
+
+def _node_text(node) -> str:
+    text = node.text
+    return text.decode("utf-8", errors="replace") if isinstance(text, bytes) else str(text)
+
+
+def php_implicit_imports(source_file: str, tree, scan_path: str) -> list[str]:
+    """Find classes a PHP file depends on without a ``use`` statement.
+
+    Two forms need no import:
+
+    * classes from the file's own namespace (under PSR-4, its directory):
+      ``new Sibling``, ``extends Sibling``, a ``Sibling $x`` type hint;
+    * inline fully qualified names such as ``\\App\\Support\\Clock::now()``.
+
+    Only syntax nodes count, so mentions in comments or strings do not create
+    an edge.
+    """
+    source_abs = os.path.abspath(source_file)
+    siblings = _php_siblings(os.path.dirname(source_abs))
+    found: set[str] = set()
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in ("namespace_use_declaration", "namespace_name"):
+            continue
+        if node.type == "qualified_name":
+            resolved = resolve_php_import(_node_text(node), source_file, scan_path)
+            if resolved is not None:
+                found.add(os.path.abspath(resolved))
+            continue
+        if node.type == "name":
+            target = siblings.get(_node_text(node))
+            if target is not None:
+                found.add(target)
+            continue
+        stack.extend(node.children)
+    found.discard(source_abs)
+    return sorted(found)
 
 
 def _find_php_file(filename: str, scan_path: str) -> str | None:

@@ -82,6 +82,45 @@ def test_graph_helpers_build_internal_edges_and_builder(monkeypatch, tmp_path: P
     ) == {}
 
 
+def test_graph_keeps_edges_when_file_list_is_cwd_relative(monkeypatch, tmp_path: Path) -> None:
+    """File finders return cwd-relative paths; resolvers return absolute ones."""
+    project = tmp_path / "backend"
+    source_file = project / "app" / "Http" / "Controller.php"
+    dep_file = project / "app" / "Services" / "Service.php"
+    source_file.parent.mkdir(parents=True)
+    dep_file.parent.mkdir(parents=True)
+    source_file.write_text("<?php\n", encoding="utf-8")
+    dep_file.write_text("<?php\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    source_rel = "backend/app/Http/Controller.php"
+    dep_rel = "backend/app/Services/Service.php"
+
+    monkeypatch.setattr(graph_mod, "_get_parser", lambda _grammar: ("parser", "language"))
+    monkeypatch.setattr(graph_mod, "_make_query", lambda _language, source: source)
+    monkeypatch.setattr(
+        graph_mod,
+        "get_or_parse_tree",
+        lambda filepath, *_a, **_k: (b"", SimpleNamespace(root_node=filepath)),
+    )
+    matches = {
+        source_rel: [(0, {"path": FakeNode("name", text="App\\Services\\Service")})],
+        dep_rel: [],
+    }
+    monkeypatch.setattr(graph_mod, "_run_query", lambda _query, root: matches[root])
+    monkeypatch.setattr(graph_mod, "_unwrap_node", lambda node: node)
+    spec = SimpleNamespace(
+        grammar="php",
+        import_query="imports",
+        resolve_import=lambda *_a: str(dep_file.resolve()),
+    )
+
+    graph = graph_mod.ts_build_dep_graph(Path("backend"), spec, [source_rel, dep_rel])
+
+    assert graph[source_rel]["imports"] == {dep_rel}
+    assert graph[dep_rel]["importers"] == {source_rel}
+    assert graph[dep_rel]["importer_count"] == 1
+
+
 def test_import_normalize_helpers_strip_comments_and_log_lines() -> None:
     cached = normalize_mod._get_log_patterns((r"logger\.",))
     assert cached is normalize_mod._get_log_patterns((r"logger\.",))

@@ -484,6 +484,49 @@ class TestDepGraphBuilder:
         assert str(pkg_file) in main_imports
         reset_import_cache()
 
+    def test_php_graph_sees_same_namespace_and_inline_fqcn_references(self, tmp_path):
+        from desloppify.languages._framework.treesitter.imports.graph import (
+            ts_build_dep_graph,
+        )
+        from desloppify.languages._framework.treesitter.imports.resolvers_scripts import (
+            reset_script_import_caches,
+        )
+        from desloppify.languages._framework.treesitter.specs.compiled import PHP_SPEC
+
+        reset_script_import_caches()
+        (tmp_path / "composer.json").write_text(
+            '{"autoload": {"psr-4": {"App\\\\": "app/"}}}'
+        )
+        repos = tmp_path / "app" / "Repositories"
+        support = tmp_path / "app" / "Support"
+        repos.mkdir(parents=True)
+        support.mkdir(parents=True)
+        base = repos / "BaseRepository.php"
+        user_repo = repos / "UserRepository.php"
+        unused = repos / "Unused.php"
+        clock = support / "Clock.php"
+        base.write_text("<?php\nnamespace App\\Repositories;\nabstract class BaseRepository {}\n")
+        user_repo.write_text(
+            "<?php\n"
+            "namespace App\\Repositories;\n"
+            "// Unused is only mentioned in this comment.\n"
+            "class UserRepository extends BaseRepository {\n"
+            "    public function now() { return \\App\\Support\\Clock::now(); }\n"
+            "    public function label() { return 'Unused'; }\n"
+            "}\n"
+        )
+        unused.write_text("<?php\nnamespace App\\Repositories;\nclass Unused {}\n")
+        clock.write_text("<?php\nnamespace App\\Support;\nclass Clock { public static function now() {} }\n")
+
+        files = [str(base), str(user_repo), str(unused), str(clock)]
+        graph = ts_build_dep_graph(tmp_path, PHP_SPEC, files)
+
+        assert graph[str(user_repo)]["imports"] == {str(base), str(clock)}
+        assert graph[str(base)]["importers"] == {str(user_repo)}
+        assert graph[str(clock)]["importers"] == {str(user_repo)}
+        assert graph[str(unused)]["importer_count"] == 0
+        reset_script_import_caches()
+
     def test_no_import_query_returns_empty(self, tmp_path):
         from desloppify.languages._framework.treesitter.imports.graph import (
             ts_build_dep_graph,
