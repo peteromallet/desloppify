@@ -32,6 +32,7 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     if scan_path is None:
         _PHP_FILE_CACHE.clear()
         _PHP_COMPOSER_CACHE.clear()
+        _PHP_PROJECT_ROOT_CACHE.clear()
         return
 
     normalized_scan_path = os.path.normpath(scan_path)
@@ -42,6 +43,9 @@ def reset_script_import_caches(scan_path: str | None = None) -> None:
     for key in stale_file_keys:
         _PHP_FILE_CACHE.pop(key, None)
     _PHP_COMPOSER_CACHE.pop(normalized_scan_path, None)
+    abs_scan_path = os.path.abspath(scan_path)
+    for key in [k for k in _PHP_PROJECT_ROOT_CACHE if k[1] == abs_scan_path]:
+        _PHP_PROJECT_ROOT_CACHE.pop(key, None)
 
 
 def _find_php_file(filename: str, scan_path: str) -> str | None:
@@ -62,6 +66,7 @@ def _find_php_file(filename: str, scan_path: str) -> str | None:
     return None
 
 
+_PHP_PROJECT_ROOT_CACHE: dict[tuple[str, str], str] = {}
 _PHP_COMPOSER_CACHE: dict[str, dict[str, str]] = {}
 
 
@@ -96,16 +101,48 @@ def _read_composer_psr4(scan_path: str) -> dict[str, str]:
     return mappings
 
 
+def _php_project_root(source_file: str, scan_path: str) -> str:
+    """Directory of the nearest composer.json at or above ``source_file``, within ``scan_path``.
+
+    A monorepo scanned from its root keeps the PHP app in a subdirectory (``backend/``); PSR-4
+    paths in that composer.json are relative to that directory, not to the scan root.
+    Falls back to ``scan_path`` when no composer.json is found on the way up.
+    """
+    root = os.path.abspath(scan_path)
+    if not source_file:
+        return scan_path
+    cache_key = (os.path.dirname(os.path.abspath(source_file)), root)
+    if cache_key in _PHP_PROJECT_ROOT_CACHE:
+        return _PHP_PROJECT_ROOT_CACHE[cache_key]
+    current = cache_key[0]
+    found = root
+    while True:
+        if os.path.isfile(os.path.join(current, "composer.json")):
+            found = current
+            break
+        if current == root or not current.startswith(root):
+            break
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    # Keep the caller's (possibly relative) scan path when the project root is the scan root.
+    result = scan_path if found == root else found
+    _PHP_PROJECT_ROOT_CACHE[cache_key] = result
+    return result
+
+
 def resolve_php_import(import_text: str, source_file: str, scan_path: str) -> str | None:
     """Resolve PHP use statements via PSR-4 mapping.
 
-    1. Reads composer.json autoload psr-4 mappings (cached).
+    1. Reads composer.json autoload psr-4 mappings (cached) from the nearest composer.json
+       above the importing file (so a PHP app in a monorepo subdirectory resolves).
     2. Falls back to common PSR-4 roots (src/, app/, lib/).
     3. For bare trait names, searches common directories for ``Name.php``.
 
     Maps ``App\\Models\\User`` -> ``app/Models/User.php``.
     """
-    del source_file
+    scan_path = _php_project_root(source_file, scan_path)
     # Strip leading backslash from FQNs (e.g. ``\App\Traits\HasRoles``).
     import_text = import_text.lstrip("\\")
 

@@ -288,6 +288,27 @@ def test_script_import_resolvers_cover_cached_paths_and_extensions(tmp_path: Pat
     assert scripts_mod.resolve_r_import("helpers.R", str(tmp_path / "analysis.R"), str(tmp_path)) == str(r_file)
 
 
+def test_php_import_resolves_against_composer_json_in_a_subdirectory(tmp_path: Path) -> None:
+    """Monorepo scanned from its root: the PHP app (and its composer.json) lives in backend/."""
+    scripts_mod.reset_script_import_caches()
+    backend = tmp_path / "backend"
+    (backend / "app" / "Models").mkdir(parents=True)
+    (backend / "app" / "Http").mkdir(parents=True)
+    (backend / "composer.json").write_text(
+        json.dumps({"autoload": {"psr-4": {"App\\": "app/"}}}),
+        encoding="utf-8",
+    )
+    user = backend / "app" / "Models" / "User.php"
+    user.write_text("<?php\n", encoding="utf-8")
+    controller = backend / "app" / "Http" / "UserController.php"
+    controller.write_text("<?php\nuse App\\Models\\User;\n", encoding="utf-8")
+
+    resolved = scripts_mod.resolve_php_import("App\\Models\\User", str(controller), str(tmp_path))
+
+    assert resolved == str(user)
+    scripts_mod.reset_script_import_caches()
+
+
 def test_script_import_resolver_returns_empty_psr4_mapping_on_read_error(
     monkeypatch,
     tmp_path: Path,
