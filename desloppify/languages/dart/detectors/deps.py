@@ -46,12 +46,19 @@ def _resolve_import(
         package, rel_path = package_ref.split("/", 1)
         if package_name and package == package_name:
             candidates.append((project_root / "lib" / rel_path).resolve())
-    elif cleaned.startswith("./") or cleaned.startswith("../"):
-        candidates.append((source_file.parent / cleaned).resolve())
     elif cleaned.startswith("/"):
         candidates.append((project_root / cleaned.lstrip("/")).resolve())
+    elif ":" in cleaned.split("/", 1)[0]:
+        # Any other URI scheme (http:, file:, …) never points at a local source.
+        return None
     else:
-        candidates.append((project_root / "lib" / cleaned).resolve())
+        # Dart resolves every non-scheme URI against the importing file, whether
+        # or not it is written with a ``./`` prefix — ``import 'center/page.dart'``
+        # is file-relative, not ``lib/``-relative. Resolving these against
+        # ``lib/`` dropped every such edge and reported importers as orphaned.
+        candidates.append((source_file.parent / cleaned).resolve())
+        # Tolerate project-root-relative spellings such as 'lib/foo.dart'.
+        candidates.append((project_root / cleaned).resolve())
 
     for candidate in candidates:
         probe_paths: list[Path] = [candidate]
