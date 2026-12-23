@@ -293,6 +293,35 @@ def test_phase_security_reuses_lang_security_cache(monkeypatch, tmp_path) -> Non
     assert second_potentials == {"security": 3}
 
 
+def test_phase_security_cache_misses_when_the_exclusions_change(monkeypatch, tmp_path) -> None:
+    """The external scanner saw the exclude list: a changed one must not reuse the cache."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("print('a')\n")
+    calls = {"count": 0}
+    lang = SimpleNamespace(
+        zone_map=None,
+        file_finder=lambda _path: ["src/a.py"],
+        name="python",
+        review_cache={},
+        detector_coverage={},
+        detect_lang_security_detailed=lambda _files, _zones: (
+            calls.__setitem__("count", calls["count"] + 1),
+            LangSecurityResult(entries=[], files_scanned=1),
+        )[1],
+    )
+    monkeypatch.setattr(review_mod, "filter_entries", lambda _zones, entries, _detector: entries)
+    monkeypatch.setattr(review_mod, "_log_phase_summary", lambda *_args, **_kwargs: None)
+    no_cross = lambda _files, _zones, _name, scan_root: ([], 0)  # noqa: E731
+
+    monkeypatch.setattr(review_mod, "get_exclusions", lambda: ("data/tasks",))
+    review_mod.phase_security(tmp_path, lang, detect_security_issues=no_cross)
+    review_mod.phase_security(tmp_path, lang, detect_security_issues=no_cross)
+    assert calls["count"] == 1
+    monkeypatch.setattr(review_mod, "get_exclusions", lambda: ("data/tasks", "notes/salvage"))
+    review_mod.phase_security(tmp_path, lang, detect_security_issues=no_cross)
+    assert calls["count"] == 2
+
+
 def test_phase_security_uses_prefetched_lang_result(monkeypatch, tmp_path) -> None:
     class _ImmediateExecutor:
         def submit(self, fn, *args, **kwargs):

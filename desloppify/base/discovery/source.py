@@ -149,7 +149,11 @@ def collect_exclude_dirs(
         if "*" not in pat:
             patterns.add(pat)
     patterns.update(p for p in resolved_exclusions if p and "*" not in p)
-    return [str(scan_root / p) for p in sorted(patterns) if p]
+    # A relative scan root (the common parent of relative file paths, often ".") would make
+    # relative entries; bandit turns a relative directory into a glob that never matches the
+    # absolute paths it walks, so every entry is anchored at the project root.
+    base = scan_root if scan_root.is_absolute() else get_project_root(runtime=runtime) / scan_root
+    return [str(base / p) for p in sorted(patterns) if p]
 
 
 def _is_excluded_dir(name: str, rel_path: str, extra: tuple[str, ...]) -> bool:
