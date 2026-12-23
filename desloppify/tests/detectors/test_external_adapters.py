@@ -982,6 +982,19 @@ class TestCollectExcludeDirs:
         # *.egg-info and .venv* are glob patterns and should be excluded
         assert not any("*" in p for p in result)
 
+    def test_relative_scan_root_is_anchored_at_the_project_root(self, tmp_path):
+        """bandit gets absolute directories even when the scan root is "." (the common parent
+        of relative file paths): a relative entry becomes a glob bandit never matches."""
+        with patch(
+            "desloppify.base.discovery.source.get_exclusions",
+            return_value=("data/tasks",),
+        ), patch(
+            "desloppify.base.discovery.source.get_project_root", return_value=tmp_path
+        ):
+            result = collect_exclude_dirs(Path("."))
+        assert str(tmp_path / "data" / "tasks") in result
+        assert all(Path(p).is_absolute() for p in result)
+
     def test_includes_runtime_exclusions(self, tmp_path):
         with patch(
             "desloppify.base.discovery.source.get_exclusions",

@@ -14,6 +14,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 from desloppify.base.discovery.file_paths import rel
+from desloppify.base.discovery.source import get_exclusions
 from desloppify.base.output.terminal import log
 from desloppify.engine.detectors.dupes import detect_duplicates
 from desloppify.engine.detectors.jscpd_adapter import detect_with_jscpd
@@ -84,6 +85,12 @@ def _boilerplate_cache(review_cache: object) -> dict[str, object] | None:
 
 def _security_cache(review_cache: object) -> dict[str, object] | None:
     return _detector_cache(review_cache, "security")
+
+
+def _security_salt(lang: object) -> str:
+    """The security fingerprint salt: the exclusions are part of what the external scanner
+    saw, so a changed exclude list must miss the cache even when no file changed."""
+    return f"security:{getattr(lang, 'name', '')}:{','.join(sorted(get_exclusions()))}"
 
 
 def _get_prefetch_futures(
@@ -376,7 +383,7 @@ def prewarm_review_phase_detectors(
             files=files,
             zone_map=zone_map,
             include_zone=True,
-            salt=f"security:{getattr(lang, 'name', '')}",
+            salt=_security_salt(lang),
         )
         cached_result = (
             _load_cached_security_result(security_cache, fingerprint=fingerprint)
@@ -524,7 +531,7 @@ def phase_security(
         files=files,
         zone_map=zone_map,
         include_zone=True,
-        salt=f"security:{getattr(lang, 'name', '')}",
+        salt=_security_salt(lang),
     )
     lang_result = (
         _load_cached_security_result(
